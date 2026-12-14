@@ -1,0 +1,455 @@
+---
+title: "Personal Visualization Journey"
+---
+
+Add content here
+```{r}
+step_count <- readxl::read_excel("../data/raw/StepCount.xlsx")
+
+head(step_count) 
+
+options(width = 10000)
+
+head(step_count)
+```
+```{r}
+
+# 1. Load the required libraries
+library(readxl)
+library(dplyr)
+library(stringr)
+library(lubridate)
+
+# 2. Read the file as a true Excel spreadsheet
+excel_data <- read_excel("../data/raw/StepCount.xlsx", col_names = FALSE)
+
+# 3. Clean and process the data
+cleaned_steps <- excel_data %>%
+  # Combine all columns into one single text string per row to handle the semicolons safely
+  mutate(raw_row = do.call(paste, c(., sep = ";"))) %>%
+  
+  # Only keep rows that contain your Apple Health step data
+  filter(str_detect(raw_row, "HKQuantityTypeIdentifierStepCount")) %>%
+  
+  # Extract the Date (looks for the YYYY-MM-DD pattern)
+  mutate(
+    Date_Text = str_extract(raw_row, "\\d{4}-\\d{2}-\\d{2}"),
+    Date = as.Date(Date_Text)
+  ) %>%
+  
+  # Extract the Step Count value (looks for the numbers right after the dates)
+  mutate(
+    # Pulls out the digits representing your step count
+    Steps_Text = str_extract(raw_row, "(?<=;)\\d+\\.?\\d*(?=;<<HKDevice|;\\d{2}:|;|$)"),
+    Steps = as.numeric(Steps_Text)
+  ) %>%
+  
+  # Drop any rows where the math couldn't find a date or step count
+  filter(!is.na(Date), !is.na(Steps)) %>%
+  
+  # Group the tiny iPhone logs into single daily totals
+  group_by(Date) %>%
+  summarize(Daily_Steps = sum(Steps, na.rm = TRUE), .groups = "drop") %>%
+  
+  # Tag as Weekend or Weekday
+  mutate(
+    Day_of_Week = weekdays(Date),
+    Day_Type = ifelse(Day_of_Week %in% c("Saturday", "Sunday"), "Weekend", "Weekday")
+  )
+
+# 4. Generate your final Weekday vs. Weekend Averages
+weekend_vs_weekday <- cleaned_steps %>%
+  group_by(Day_Type) %>%
+  summarize(
+    Average_Steps_Per_Day = mean(Daily_Steps, na.rm = TRUE),
+    Total_Days_Analyzed = n()
+  )
+
+# Print your results!
+print(weekend_vs_weekday)
+
+```
+```{r}
+# Load the visualization library
+library(ggplot2)
+
+# Create a bar chart of the averages
+ggplot(weekend_vs_weekday, aes(x = Day_Type, y = Average_Steps_Per_Day, fill = Day_Type)) +
+  geom_col(width = 0.5, show.legend = FALSE, color = "black", lwd = 0.3) +
+  scale_fill_manual(values = c("Weekday" = "#5c9ead", "Weekend" = "#e39774")) +
+  scale_y_continuous(labels = scales::comma) + # Adds commas to step numbers (e.g., 10,000)
+  labs(
+    title = "Average Daily Steps: Weekdays vs. Weekends",
+    subtitle = paste("Based on", sum(weekend_vs_weekday$Total_Days_Analyzed), "days of Apple Health data"),
+    x = "Type of Day",
+    y = "Average Steps"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    plot.title = element_text(face = "bold", size = 16, margin = margin(b = 5)),
+    plot.subtitle = element_text(color = "gray40", margin = margin(b = 15)),
+    panel.grid.major.x = element_blank() # Cleans up vertical grid lines
+  )
+
+```
+
+```{r}
+# 1. Calculate step averages for every individual day of the week
+daily_averages <- cleaned_steps %>%
+  group_by(Day_of_Week) %>%
+  summarize(
+    Average_Steps = mean(Daily_Steps, na.rm = TRUE),
+    Total_Days = n()
+  ) %>%
+  # Force R to arrange days chronologically instead of alphabetically
+  mutate(Day_of_Week = factor(
+    Day_of_Week, 
+    levels = c("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+  ))
+
+# 2. Plot the 7-day breakdown
+ggplot(daily_averages, aes(x = Day_of_Week, y = Average_Steps, fill = Day_of_Week)) +
+  geom_col(width = 0.6, show.legend = FALSE, color = "black", lwd = 0.3) +
+  # Use a smooth 7-color palette (Cool colors for weekdays, warm for weekends)
+  scale_fill_manual(values = c(
+    "Monday" = "#6baed6", "Tuesday" = "#4292c6", "Wednesday" = "#2171b5", 
+    "Thursday" = "#08519c", "Friday" = "#08306b", 
+    "Saturday" = "#e39774", "Sunday" = "#d95f02"
+  )) +
+  scale_y_continuous(labels = scales::comma) +
+  labs(
+    title = "Weekly Activity Profile: Average Steps by Day",
+    subtitle = "Which day of the week is my absolute most active?",
+    x = "Day of the Week",
+    y = "Average Steps"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    plot.title = element_text(face = "bold", size = 16, margin = margin(b = 5)),
+    plot.subtitle = element_text(color = "gray40", margin = margin(b = 15)),
+    panel.grid.major.x = element_blank()
+  )
+
+
+
+```
+#Linnea's feedback: Monday is missing which I should fix, but other than that it is organized and makes sense
+
+#Astou's feedback: The graph looks good and is easy to follow but Monday is missing.
+
+
+```{r}
+library(tidyverse) # Loads dplyr, tidyr, stringr, and ggplot2 together
+
+# Define the 7 days in chronological order
+day_levels <- c("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+daily_averages <- cleaned_steps %>%
+  mutate(
+    # Clean extra spaces and standardize capitalization (e.g., "monday " -> "Monday")
+    Day_of_Week = stringr::str_to_title(stringr::str_trim(as.character(Day_of_Week))),
+    # Convert 3-letter abbreviations to full day names just in case
+    Day_of_Week = dplyr::recode(
+      Day_of_Week,
+      "Mon" = "Monday", "Tue" = "Tuesday", "Wed" = "Wednesday",
+      "Thu" = "Thursday", "Fri" = "Friday", "Sat" = "Saturday", "Sun" = "Sunday"
+    )
+  ) %>%
+  group_by(Day_of_Week) %>%
+  summarize(
+    Average_Steps = mean(Daily_Steps, na.rm = TRUE),
+    Total_Days = n(),
+    .groups = "drop"
+  ) %>%
+  # Explicitly call tidyr::complete() so it works even if tidyr wasn't loaded separately
+  tidyr::complete(
+    Day_of_Week = day_levels,
+    fill = list(Average_Steps = 0, Total_Days = 0)
+  ) %>%
+  mutate(Day_of_Week = factor(Day_of_Week, levels = day_levels))
+```
+
+
+```{r}
+# Define the 7 days in chronological order
+day_levels <- c("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+daily_averages <- cleaned_steps %>%
+  mutate(
+    # Clean extra spaces and standardize capitalization (e.g., "monday " -> "Monday")
+    Day_of_Week = str_to_title(str_trim(as.character(Day_of_Week))),
+    # Convert 3-letter abbreviations to full day names just in case
+    Day_of_Week = recode(
+      Day_of_Week,
+      "Mon" = "Monday", "Tue" = "Tuesday", "Wed" = "Wednesday",
+      "Thu" = "Thursday", "Fri" = "Friday", "Sat" = "Saturday", "Sun" = "Sunday"
+    )
+  ) %>%
+  group_by(Day_of_Week) %>%
+  summarize(
+    Average_Steps = mean(Daily_Steps, na.rm = TRUE),
+    Total_Days = n(),
+    .groups = "drop"
+  ) %>%
+  # Ensure all 7 days exist in the dataset even if Monday has 0 recorded rows
+  complete(
+    Day_of_Week = day_levels,
+    fill = list(Average_Steps = 0, Total_Days = 0)
+  ) %>%
+  # Force R to arrange days chronologically instead of alphabetically
+  mutate(Day_of_Week = factor(Day_of_Week, levels = day_levels))
+
+# 2. Plot the 7-day breakdown
+ggplot(daily_averages, aes(x = Day_of_Week, y = Average_Steps, fill = Day_of_Week)) +
+  geom_col(width = 0.6, show.legend = FALSE, color = "black", lwd = 0.3) +
+  # Force ggplot to keep all 7 factor levels on the x-axis
+  scale_x_discrete(drop = FALSE) +
+  scale_fill_manual(
+    values = c(
+      "Monday" = "#6baed6", "Tuesday" = "#4292c6", "Wednesday" = "#2171b5", 
+      "Thursday" = "#08519c", "Friday" = "#08306b", 
+      "Saturday" = "#e39774", "Sunday" = "#d95f02"
+    ),
+    drop = FALSE
+  ) +
+  scale_y_continuous(labels = scales::comma) +
+  labs(
+    title = "Average Steps by Day",
+    subtitle = "I walk the most on Thursday and Friday"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    plot.title = element_text(face = "bold", size = 16, margin = margin(b = 5)),
+    plot.subtitle = element_text(color = "gray40", margin = margin(b = 15)),
+    panel.grid.major.x = element_blank()
+  )
+```
+```{r}
+# Define the 7 days in chronological order
+day_levels <- c("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+daily_averages <- cleaned_steps %>%
+  mutate(
+    # Clean extra spaces and standardize capitalization (e.g., "monday " -> "Monday")
+    Day_of_Week = str_to_title(str_trim(as.character(Day_of_Week))),
+    # Convert 3-letter abbreviations to full day names just in case
+    Day_of_Week = recode(
+      Day_of_Week,
+      "Mon" = "Monday", "Tue" = "Tuesday", "Wed" = "Wednesday",
+      "Thu" = "Thursday", "Fri" = "Friday", "Sat" = "Saturday", "Sun" = "Sunday"
+    )
+  ) %>%
+  group_by(Day_of_Week) %>%
+  summarize(
+    Average_Steps = mean(Daily_Steps, na.rm = TRUE),
+    Total_Days = n(),
+    .groups = "drop"
+  ) %>%
+  # Ensure all 7 days exist in the dataset even if Monday has 0 recorded rows
+  complete(
+    Day_of_Week = day_levels,
+    fill = list(Average_Steps = 0, Total_Days = 0)
+  ) %>%
+  # Force R to arrange days chronologically instead of alphabetically
+  mutate(Day_of_Week = factor(Day_of_Week, levels = day_levels))
+
+# 2. Plot the 7-day breakdown
+ggplot(daily_averages, aes(x = Day_of_Week, y = Average_Steps, fill = Day_of_Week)) +
+  geom_col(width = 0.6, show.legend = FALSE, color = "black", lwd = 0.3) +
+  # Force ggplot to keep all 7 factor levels on the x-axis
+  scale_x_discrete(drop = FALSE) +
+  scale_fill_manual(
+    values = c(
+      "Monday" = "#6baed6", "Tuesday" = "#4292c6", "Wednesday" = "#2171b5", 
+      "Thursday" = "#08519c", "Friday" = "#08306b", 
+      "Saturday" = "#e39774", "Sunday" = "#d95f02"
+    ),
+    drop = FALSE
+  ) +
+  # Format y-axis ticks with K instead of 000 (e.g., 10K instead of 10,000)
+  scale_y_continuous(labels = scales::label_number(scale = 1e-3, suffix = "K")) +
+  labs(
+    title = "Average Steps by Day",
+    subtitle = "I walk the most on Thursday and Friday"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    plot.title = element_text(face = "bold", size = 16, margin = margin(b = 5)),
+    plot.subtitle = element_text(color = "gray40", margin = margin(b = 15)),
+    panel.grid.major.x = element_blank()
+  )
+```
+```{r}
+library(tidyverse)
+library(lubridate)
+
+day_levels <- c("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+season_levels <- c("Spring", "Summer", "Fall", "Winter")
+
+# 1. Clean data, assign Seasons, and aggregate
+seasonal_averages <- cleaned_steps %>%
+  mutate(
+    # Extract month number (1-12) from your Date column
+    # Note: If Date is formatted like "11/18/2026", use month(mdy(Date)) instead
+    Month_Num = month(as.Date(Date)),
+    Season = case_when(
+      Month_Num %in% c(3, 4, 5)   ~ "Spring",
+      Month_Num %in% c(6, 7, 8)   ~ "Summer",
+      Month_Num %in% c(9, 10, 11) ~ "Fall",
+      Month_Num %in% c(12, 1, 2)  ~ "Winter"
+    ),
+    Day_of_Week = str_to_title(str_trim(as.character(Day_of_Week))),
+    Day_of_Week = recode(
+      Day_of_Week,
+      "Mon" = "Monday", "Tue" = "Tuesday", "Wed" = "Wednesday",
+      "Thu" = "Thursday", "Fri" = "Friday", "Sat" = "Saturday", "Sun" = "Sunday"
+    )
+  ) %>%
+  group_by(Season, Day_of_Week) %>%
+  summarize(
+    Average_Steps = mean(Daily_Steps, na.rm = TRUE),
+    Total_Days = n(),
+    .groups = "drop"
+  ) %>%
+  # Guarantee all 7 days show up in every season (even if a day has 0 records)
+  complete(
+    Season = season_levels,
+    Day_of_Week = day_levels,
+    fill = list(Average_Steps = 0, Total_Days = 0)
+  ) %>%
+  mutate(
+    Day_of_Week = factor(Day_of_Week, levels = day_levels),
+    Season = factor(Season, levels = season_levels)
+  )
+
+# 2. Plot as a 2x2 Seasonal Grid
+ggplot(seasonal_averages, aes(x = Day_of_Week, y = Average_Steps, fill = Day_of_Week)) +
+  geom_col(width = 0.65, show.legend = FALSE, color = "black", lwd = 0.25) +
+  facet_wrap(~ Season, ncol = 2) +
+  scale_x_discrete(
+    drop = FALSE,
+    labels = c("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Monday" = "#6baed6", "Tuesday" = "#4292c6", "Wednesday" = "#2171b5", 
+      "Thursday" = "#08519c", "Friday" = "#08306b", 
+      "Saturday" = "#e39774", "Sunday" = "#d95f02"
+    ),
+    drop = FALSE
+  ) +
+  # Show "0" at the baseline and "K" for thousands (e.g., 5K, 10K)
+  scale_y_continuous(
+    labels = function(x) ifelse(x == 0, "0", paste0(x / 1000, "K")),
+    expand = expansion(mult = c(0, 0.08))
+  ) +
+  labs(
+    title = "Average Steps",
+    subtitle = "I walk the most in the spring and summer", 
+    x = NULL, 
+    y = NULL,  
+    caption = "Created by: Julia Bloise"
+  ) +
+
+  theme_minimal(base_size = 13) +
+  theme(
+    plot.title = element_text(face = "bold", size = 16, margin = margin(b = 5)),
+    plot.subtitle = element_text(color = "gray40", margin = margin(b = 15)),
+    plot.caption = element_text(color = "gray50", size = 10, hjust = 1, margin = margin(t = 12)),
+    strip.text = element_text(face = "bold", size = 12, color = "black"),
+    strip.background = element_rect(fill = "#f0f2f5", color = NA),
+    panel.grid.major.x = element_blank(),
+    panel.spacing = unit(1.2, "lines")
+  )
+```
+
+```{r}
+library(tidyverse)
+library(lubridate)
+
+day_levels <- c("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+season_levels <- c("Spring", "Summer", "Fall", "Winter")
+
+# 1. Clean data, assign Seasons, and aggregate
+seasonal_averages <- cleaned_steps %>%
+  mutate(
+    # parse_date_time handles multiple date formats ("2026-11-18", "11/18/2026", etc.) without creating NAs
+    Parsed_Date = parse_date_time(as.character(Date), orders = c("ymd", "mdy", "dmy")),
+    Month_Num = month(Parsed_Date),
+    Season = case_when(
+      Month_Num %in% c(3, 4, 5)   ~ "Spring",
+      Month_Num %in% c(6, 7, 8)   ~ "Summer",
+      Month_Num %in% c(9, 10, 11) ~ "Fall",
+      Month_Num %in% c(12, 1, 2)  ~ "Winter"
+    ),
+    Day_of_Week = str_to_title(str_trim(as.character(Day_of_Week))),
+    Day_of_Week = recode(
+      Day_of_Week,
+      "Mon" = "Monday", "Tue" = "Tuesday", "Wed" = "Wednesday",
+      "Thu" = "Thursday", "Fri" = "Friday", "Sat" = "Saturday", "Sun" = "Sunday"
+    )
+  ) %>%
+  # Drop any rows with missing dates or invalid days so NA facets/bars aren't created
+  filter(!is.na(Season), Day_of_Week %in% day_levels) %>%
+  group_by(Season, Day_of_Week) %>%
+  summarize(
+    Average_Steps = mean(Daily_Steps, na.rm = TRUE),
+    Total_Days = n(),
+    .groups = "drop"
+  ) %>%
+  # Replace NaN (if all Daily_Steps in a group were NA) with 0
+  mutate(Average_Steps = ifelse(is.nan(Average_Steps), 0, Average_Steps)) %>%
+  complete(
+    Season = season_levels,
+    Day_of_Week = day_levels,
+    fill = list(Average_Steps = 0, Total_Days = 0)
+  ) %>%
+  mutate(
+    Day_of_Week = factor(Day_of_Week, levels = day_levels),
+    Season = factor(Season, levels = season_levels)
+  )
+
+# 2. Plot as a 2x2 Seasonal Grid
+ggplot(seasonal_averages, aes(x = Day_of_Week, y = Average_Steps, fill = Day_of_Week)) +
+  geom_col(width = 0.65, show.legend = FALSE, color = "black", lwd = 0.25) +
+  facet_wrap(~ Season, ncol = 2) +
+  scale_x_discrete(
+    drop = FALSE,
+    labels = c("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Monday" = "#6baed6", "Tuesday" = "#4292c6", "Wednesday" = "#2171b5", 
+      "Thursday" = "#08519c", "Friday" = "#08306b", 
+      "Saturday" = "#e39774", "Sunday" = "#d95f02"
+    ),
+    drop = FALSE
+  ) +
+  # Keep breaks at 0, 25K, 50K, 75K WITHOUT using limits = c(0, 75000)
+  scale_y_continuous(
+    breaks = c(0, 25000, 50000, 75000),
+    labels = function(x) ifelse(x == 0, "0", paste0(x / 1000, "K")),
+    expand = expansion(mult = c(0, 0.05))
+  ) +
+  # Zooms the y-axis cleanly without removing bars over 75K
+  coord_cartesian(ylim = c(0, 75000)) +
+  labs(
+    title = "Average Steps",
+    subtitle = "I'm most active in the Spring and Summer",
+    x = NULL,
+    y = NULL,
+    caption = "Created by Julia Bloise on November 21st, 2026. Data is from my Apple Health app"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    plot.title = element_text(face = "bold", size = 16, margin = margin(b = 5)),
+    plot.subtitle = element_text(color = "gray40", margin = margin(b = 15)),
+    plot.caption = element_text(color = "gray50", size = 10, hjust = 1, margin = margin(t = 12)),
+    axis.title.y = element_blank(),
+    strip.text = element_text(face = "bold", size = 12, color = "black"),
+    strip.background = element_rect(fill = "#f0f2f5", color = NA),
+    panel.grid.major.x = element_blank(),
+    panel.spacing = unit(1.2, "lines")
+  )
+```
+
